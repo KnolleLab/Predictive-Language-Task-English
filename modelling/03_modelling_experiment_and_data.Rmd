@@ -37,8 +37,7 @@ The target words' cloze probability (expectancy) ranges from 0 (not expected) to
 ### Read them in
 
 ```{r}
-(data_maxi <- read.csv("/Users/polina/Documents/Documents\ -\ Polina’s\ MacBook\ Air/KnolleLab/Predictive_Language_Task/IDP-main/preprocessing/PlangEnglish_data.csv") %>%
-  #".../preprocessing/PlangEnglish_data.csv") #your path to the preprocessing folder 
+(data_maxi <- read.csv(".../preprocessing/PlangEnglish_data.csv")) #your path to the preprocessing folder %>%
     mutate(trial_number = as_factor(trial_number)) %>%
     mutate(participant_private_id = as_factor(participant_private_id)) %>%
     mutate(condition = as_factor(condition)) %>%
@@ -49,13 +48,13 @@ The target words' cloze probability (expectancy) ranges from 0 (not expected) to
 ### Write them out
 
 ```{r}
-saveRDS(data_maxi, file = "../data/data_maxi.rds")
+saveRDS(data_maxi, file = "../data/data_maxi.rds") #your path to the data folder
 
 mini<-data_maxi%>%filter(str_detect(block, "mini"))
 midi<-data_maxi%>%filter(str_detect(block, "mini|midi"))
 
-saveRDS(midi, file = "../data/data_midi.rds")
-saveRDS(mini, file = "../data/data_mini.rds")
+saveRDS(midi, file = "../data/data_midi.rds") #your path to the data folder
+saveRDS(mini, file = "../data/data_mini.rds") #your path to the data folder
 ```
 
 

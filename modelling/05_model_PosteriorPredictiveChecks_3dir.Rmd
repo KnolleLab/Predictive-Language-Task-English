@@ -1,0 +1,763 @@
+---
+title: "PPC_3dir"
+author: "Franziska Knolle"
+date: "2026-06-01"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(cmdstanr)
+library(posterior)
+library(bayesplot)
+library(tidyverse)
+library(loo)
+library(rstan)
+```
+# MINI
+```{r}
+
+ppdata<- readRDS(".../models/ppdata_mini.rds") #your path to models folder
+```
+
+```{r}
+(I <- ppdata %>% nrow())
+```
+
+There are 4 trial-level linear predictors (`channels`, `entropy`, `cloze_pu`, and `clarity`), plus the intercept.
+
+```{r}
+K <- 5
+channels <- ppdata %>% pull(channels)
+entropy <- ppdata %>% pull(entropy)
+cloze_pu <- ppdata %>% pull(cloze_pu)
+clarity <- ppdata %>% pull(clarity)
+```
+
+There is one participant level linear predictor (`sqp`), plus the intercept.
+
+```{r}
+L <- 2
+spq <- ppdata %>% pull(spq)
+```
+
+The model also needs participant indices `pt`, the cloze probabilities of answers `cloze_py`, and the correctness `correct` of responses.
+
+```{r}
+pt <- ppdata %>% pull(pt) %>% as.numeric()
+cloze_py <- ppdata %>% pull(cloze_py)
+correct <- ppdata %>% pull(correct)
+```
+
+Gather everything in a list and save it.
+
+```{r}
+standata <- list(I = I,
+                 K = K,
+                 L = L,
+                 channels = channels,
+                 entropy = entropy,
+                 cloze_pu = cloze_pu,
+                 clarity = clarity,
+                 spq = spq,
+                 pt = pt,
+                 cloze_py = cloze_py,
+                 correct = correct)
+
+any(is.na(standata$cloze_py))
+```
+
+```{r}
+saveRDS(standata, file = ".../data/PPC_standata_mini.rds") #your path to data folder
+
+
+```
+
+
+# fit model with new code, which extracts posterior predictive checks
+```{r}
+
+fit <- stan(file = ".../data/PPC_plang3dir.stan", data = standata) 
+
+saveRDS(fit, ".../data/fit_word_prediction_ppc_mini.rds")
+
+```
+
+
+# compare with original output -> same
+```{r}
+print(fit)
+traceplot(fit)
+plot(fit)
+```
+
+#extract fitted posterior post_py values
+```{r}
+
+fit <- readRDS(".../data/fit_word_prediction_ppc_mini.rds")
+
+post <- rstan::extract(fit)
+
+post_py_draws <- post$post_py
+
+dim(post_py_draws)
+length(standata$correct)
+
+if (nrow(post_py_draws) == length(standata$correct)) {
+  post_py_mean <- rowMeans(post_py_draws)
+} else {
+  post_py_mean <- colMeans(post_py_draws)
+}
+
+length(post_py_mean)
+
+fit_df <- tibble(
+  correct = standata$correct,
+  post_py_mean = post_py_mean,
+  entropy = standata$entropy,
+  cloze_py = standata$cloze_py,
+  cloze_pu = standata$cloze_pu,
+  clarity = standata$clarity,
+  spq = standata$spq
+)
+```
+# plots for observed vs model-implied fit
+```{r}
+#overall
+p_overall <- ggplot(fit_df, aes(x = post_py_mean, y = correct)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "loess", se = TRUE) +
+  theme_classic() +
+  labs(
+    x = "Model-implied posterior prediction probability",
+    y = "Observed correctness / updated probability",
+    title = "Observed data vs model-implied fit"
+  )
+p_overall
+ggsave(".../data/model_implied_fit_overall_mini.svg", p_overall, width = 7, height = 5)
+
+#correlate predicted and aboserved data
+cor(fit_df$post_py_mean, fit_df$correct)
+
+#investigate whetehr fitted model produces updated probabilities that align with observed responses -> look at difference between null and residual deviance -> compute pseudo R2: 1-residual/null deviance
+summary(glm(correct ~ post_py_mean,
+    family = binomial,
+    data = fit_df))
+```
+
+```{r}
+#entropyy bins
+fit_df <- fit_df %>%
+  mutate(entropy_bin = ntile(entropy, 4))
+
+#cloze-probability bins
+fit_df$entropy_bin <- dplyr::ntile(fit_df$entropy, 4)
+
+#observed and fitted means per bin
+entropy_summary <- fit_df %>%
+  group_by(entropy_bin) %>%
+  summarise(
+    observed = mean(correct, na.rm = TRUE),
+    fitted = mean(post_py_mean, na.rm = TRUE),
+    n_trials = n(),
+    .groups = "drop"
+  )
+
+p_entropy <- ggplot(data = entropy_summary, aes(x = entropy_bin)) +
+  geom_line(aes(y = observed), linewidth = 0.8) +
+  geom_line(aes(y = fitted), linetype = "dashed",linewidth = 0.8) +
+  geom_point(aes(y = observed), size = 3) +
+  geom_point(aes(y = fitted), shape = 1, size = 3) +
+  theme_classic() +
+  labs(x = "Entropy bin", y = "Mean probabilities",
+    title = "Observed vs model-implied fit by entropy",
+    subtitle = "Solid = observed; Dashed/empty = model-implied"
+  )
+
+p_entropy
+ggsave(".../data/model_implied_fit_entropy_mini.svg", p_entropy, width = 7, height = 5)
+
+
+```
+
+```{r}
+#cloze_py bins
+fit_df <- fit_df %>%
+  mutate(cloze_py_bin = ntile(cloze_py, 4))
+
+#cloze-probability bins
+fit_df$cloze_py_bin <- dplyr::ntile(fit_df$cloze_py, 4)
+
+#observed and fitted means per bin
+cloze_summary <- fit_df %>%
+  group_by(cloze_py_bin) %>%
+  summarise(
+    observed = mean(correct, na.rm = TRUE),
+    fitted = mean(post_py_mean, na.rm = TRUE),
+    n_trials = n(),
+    .groups = "drop"
+  )
+
+p_cloze <- ggplot(data = cloze_summary, aes(x = cloze_py_bin)) +
+  geom_line(aes(y = observed), linewidth = 0.8) +
+  geom_line(aes(y = fitted), linetype = "dashed",linewidth = 0.8) +
+  geom_point(aes(y = observed), size = 3) +
+  geom_point(aes(y = fitted), shape = 1, size = 3) +
+  theme_classic() +
+  labs(x = "Cloze probability bin", y = "Mean probabilities",
+    title = "Observed vs model-implied fit by cloze probability",
+    subtitle = "Solid = observed; Dashed/empty = model-implied"
+  )
+
+p_cloze
+ggsave(".../data/model_implied_fit_cloze_py_mini.svg", p_cloze, width = 7, height = 5)
+```
+
+```{r}
+# SPQ bins
+fit_df <- fit_df %>%
+  mutate(spq_bin = ntile(spq, 4))
+
+#spq bins
+fit_df$spq_bin <- dplyr::ntile(fit_df$spq, 4)
+
+#observed and fitted means per bin
+spq_summary <- fit_df %>%
+  group_by(spq_bin) %>%
+  summarise(
+    observed = mean(correct, na.rm = TRUE),
+    fitted = mean(post_py_mean, na.rm = TRUE),
+    n_trials = n(),
+    .groups = "drop"
+  )
+
+p_spq <- ggplot(data = spq_summary, aes(x = spq_bin)) +
+  geom_line(aes(y = observed), linewidth = 0.8) +
+  geom_line(aes(y = fitted), linetype = "dashed",linewidth = 0.8) +
+  geom_point(aes(y = observed), size = 3) +
+  geom_point(aes(y = fitted), shape = 1, size = 3) +
+  theme_classic() +
+  labs(x = "SPQ probability bin", y = "Mean probabilities",
+    title = "Observed vs model-implied fit by spq",
+    subtitle = "Solid = observed; Dashed/empty = model-implied"
+  )
+p_spq
+ggsave(".../data/model_implied_fit_spq_mini.svg", p_spq, width = 7, height = 5)
+```
+
+```{r}
+# LOO / WAIC from original model likelihood
+log_lik_mini <- post$log_lik
+dim(log_lik_mini) # posterior draws x trials
+apply(log_lik_mini, 2, sd) |> summary() #shows very little uncertainty -> post_py described by predictor 
+
+total_log_lik_mini <- rowSums(log_lik_mini)
+
+#to determine consistency -> large mean, small SD means consistent fit 
+mean(total_log_lik_mini)
+sd(total_log_lik_mini)
+
+#to check the posterior distribution - if narrow, then stable fit
+quantile(total_log_lik_mini, c(.025,.5,.975))
+
+```
+
+# MIDI
+```{r}
+
+ppdata<- readRDS(".../data/ppdata_midi.rds") #your path to data folder
+```
+
+```{r}
+(I <- ppdata %>% nrow())
+```
+
+There are 4 trial-level linear predictors (`channels`, `entropy`, `cloze_pu`, and `clarity`), plus the intercept.
+
+```{r}
+K <- 5
+channels <- ppdata %>% pull(channels)
+entropy <- ppdata %>% pull(entropy)
+cloze_pu <- ppdata %>% pull(cloze_pu)
+clarity <- ppdata %>% pull(clarity)
+```
+
+There is one participant level linear predictor (`sqp`), plus the intercept.
+
+```{r}
+L <- 2
+spq <- ppdata %>% pull(spq)
+```
+
+The model also needs participant indices `pt`, the cloze probabilities of answers `cloze_py`, and the correctness `correct` of responses.
+
+```{r}
+pt <- ppdata %>% pull(pt) %>% as.numeric()
+cloze_py <- ppdata %>% pull(cloze_py)
+correct <- ppdata %>% pull(correct)
+```
+
+Gather everything in a list and save it.
+
+```{r}
+standata <- list(I = I,
+                 K = K,
+                 L = L,
+                 channels = channels,
+                 entropy = entropy,
+                 cloze_pu = cloze_pu,
+                 clarity = clarity,
+                 spq = spq,
+                 pt = pt,
+                 cloze_py = cloze_py,
+                 correct = correct)
+
+any(is.na(standata$cloze_py))
+```
+
+```{r}
+saveRDS(standata, file = ".../data/PPC_standata_midi.rds")
+
+
+```
+
+
+# fit model with new code, which extracts posterior predictive checks
+```{r}
+
+fit <- stan(file = ".../data/PPC_plang3dir.stan", data = standata)
+
+saveRDS(fit, ".../data/fit_word_prediction_ppc_midi.rds")
+
+```
+
+
+# compare with original output -> same
+```{r}
+print(fit)
+traceplot(fit)
+plot(fit)
+```
+
+#extract fitted posterior post_py values
+```{r}
+
+fit <- readRDS(".../data/fit_word_prediction_ppc_midi.rds")
+
+post <- rstan::extract(fit)
+
+post_py_draws <- post$post_py
+
+dim(post_py_draws)
+length(standata$correct)
+
+if (nrow(post_py_draws) == length(standata$correct)) {
+  post_py_mean <- rowMeans(post_py_draws)
+} else {
+  post_py_mean <- colMeans(post_py_draws)
+}
+
+length(post_py_mean)
+
+fit_df <- tibble(
+  correct = standata$correct,
+  post_py_mean = post_py_mean,
+  entropy = standata$entropy,
+  cloze_py = standata$cloze_py,
+  cloze_pu = standata$cloze_pu,
+  clarity = standata$clarity,
+  spq = standata$spq
+)
+```
+# plots for observed vs model-implied fit
+```{r}
+#overall
+p_overall <- ggplot(fit_df, aes(x = post_py_mean, y = correct)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "loess", se = TRUE) +
+  theme_classic() +
+  labs(
+    x = "Model-implied posterior prediction probability",
+    y = "Observed correctness / updated probability",
+    title = "Observed data vs model-implied fit"
+  )
+p_overall
+ggsave(".../data/model_implied_fit_overall_midi.svg", p_overall, width = 7, height = 5)
+
+#correlate predicted and aboserved data
+cor(fit_df$post_py_mean, fit_df$correct)
+
+#investigate whetehr fitted model produces updated probabilities that align with observed responses -> look at difference between null and residual deviance -> compute pseudo R2: 1-residual/null deviance
+summary(glm(correct ~ post_py_mean,
+    family = binomial,
+    data = fit_df))
+```
+
+```{r}
+#entropyy bins
+fit_df <- fit_df %>%
+  mutate(entropy_bin = ntile(entropy, 4))
+
+#cloze-probability bins
+fit_df$entropy_bin <- dplyr::ntile(fit_df$entropy, 4)
+
+#observed and fitted means per bin
+entropy_summary <- fit_df %>%
+  group_by(entropy_bin) %>%
+  summarise(
+    observed = mean(correct, na.rm = TRUE),
+    fitted = mean(post_py_mean, na.rm = TRUE),
+    n_trials = n(),
+    .groups = "drop"
+  )
+
+p_entropy <- ggplot(data = entropy_summary, aes(x = entropy_bin)) +
+  geom_line(aes(y = observed), linewidth = 0.8) +
+  geom_line(aes(y = fitted), linetype = "dashed",linewidth = 0.8) +
+  geom_point(aes(y = observed), size = 3) +
+  geom_point(aes(y = fitted), shape = 1, size = 3) +
+  theme_classic() +
+  labs(x = "Entropy bin", y = "Mean probabilities",
+    title = "Observed vs model-implied fit by entropy",
+    subtitle = "Solid = observed; Dashed/empty = model-implied"
+  )
+
+p_entropy
+ggsave(".../data/model_implied_fit_entropy_midi.svg", p_entropy, width = 7, height = 5)
+
+
+```
+
+```{r}
+#cloze_py bins
+fit_df <- fit_df %>%
+  mutate(cloze_py_bin = ntile(cloze_py, 4))
+
+#cloze-probability bins
+fit_df$cloze_py_bin <- dplyr::ntile(fit_df$cloze_py, 4)
+
+#observed and fitted means per bin
+cloze_summary <- fit_df %>%
+  group_by(cloze_py_bin) %>%
+  summarise(
+    observed = mean(correct, na.rm = TRUE),
+    fitted = mean(post_py_mean, na.rm = TRUE),
+    n_trials = n(),
+    .groups = "drop"
+  )
+
+p_cloze <- ggplot(data = cloze_summary, aes(x = cloze_py_bin)) +
+  geom_line(aes(y = observed), linewidth = 0.8) +
+  geom_line(aes(y = fitted), linetype = "dashed",linewidth = 0.8) +
+  geom_point(aes(y = observed), size = 3) +
+  geom_point(aes(y = fitted), shape = 1, size = 3) +
+  theme_classic() +
+  labs(x = "Cloze probability bin", y = "Mean probabilities",
+    title = "Observed vs model-implied fit by cloze probability",
+    subtitle = "Solid = observed; Dashed/empty = model-implied"
+  )
+
+p_cloze
+ggsave(".../data/model_implied_fit_cloze_py_midi.svg", p_cloze, width = 7, height = 5)
+```
+
+```{r}
+# SPQ bins
+fit_df <- fit_df %>%
+  mutate(spq_bin = ntile(spq, 4))
+
+#spq bins
+fit_df$spq_bin <- dplyr::ntile(fit_df$spq, 4)
+
+#observed and fitted means per bin
+spq_summary <- fit_df %>%
+  group_by(spq_bin) %>%
+  summarise(
+    observed = mean(correct, na.rm = TRUE),
+    fitted = mean(post_py_mean, na.rm = TRUE),
+    n_trials = n(),
+    .groups = "drop"
+  )
+
+p_spq <- ggplot(data = spq_summary, aes(x = spq_bin)) +
+  geom_line(aes(y = observed), linewidth = 0.8) +
+  geom_line(aes(y = fitted), linetype = "dashed",linewidth = 0.8) +
+  geom_point(aes(y = observed), size = 3) +
+  geom_point(aes(y = fitted), shape = 1, size = 3) +
+  theme_classic() +
+  labs(x = "SPQ probability bin", y = "Mean probabilities",
+    title = "Observed vs model-implied fit by spq",
+    subtitle = "Solid = observed; Dashed/empty = model-implied"
+  )
+p_spq
+ggsave(".../data/model_implied_fit_spq_midi.svg", p_spq, width = 7, height = 5)
+```
+
+```{r}
+# LOO / WAIC from original model likelihood
+log_lik_midi <- post$log_lik
+dim(log_lik_midi) # posterior draws x trials
+apply(log_lik_midi, 2, sd) |> summary() #shows very little uncertainty -> post_py described by predictor 
+
+total_log_lik_midi <- rowSums(log_lik_midi)
+
+#to determine consistency -> large mean, small SD means consistent fit 
+mean(total_log_lik_midi)
+sd(total_log_lik_midi)
+
+#to check the posterior distribution - if narrow, then stable fit
+quantile(total_log_lik_midi, c(.025,.5,.975))
+
+```
+
+# MAXI
+```{r}
+
+ppdata<- readRDS(".../data/ppdata_maxi.rds") #your path to the data folder
+```
+
+```{r}
+(I <- ppdata %>% nrow())
+```
+
+There are 4 trial-level linear predictors (`channels`, `entropy`, `cloze_pu`, and `clarity`), plus the intercept.
+
+```{r}
+K <- 5
+channels <- ppdata %>% pull(channels)
+entropy <- ppdata %>% pull(entropy)
+cloze_pu <- ppdata %>% pull(cloze_pu)
+clarity <- ppdata %>% pull(clarity)
+```
+
+There is one participant level linear predictor (`sqp`), plus the intercept.
+
+```{r}
+L <- 2
+spq <- ppdata %>% pull(spq)
+```
+
+The model also needs participant indices `pt`, the cloze probabilities of answers `cloze_py`, and the correctness `correct` of responses.
+
+```{r}
+pt <- ppdata %>% pull(pt) %>% as.numeric()
+cloze_py <- ppdata %>% pull(cloze_py)
+correct <- ppdata %>% pull(correct)
+```
+
+Gather everything in a list and save it.
+
+```{r}
+standata <- list(I = I,
+                 K = K,
+                 L = L,
+                 channels = channels,
+                 entropy = entropy,
+                 cloze_pu = cloze_pu,
+                 clarity = clarity,
+                 spq = spq,
+                 pt = pt,
+                 cloze_py = cloze_py,
+                 correct = correct)
+
+any(is.na(standata$cloze_py))
+```
+
+```{r}
+saveRDS(standata, file = ".../data/PPC_standata_maxi.rds")
+
+
+```
+
+
+# fit model with new code, which extracts posterior predictive checks
+```{r}
+
+fit <- stan(file = ".../data/PPC_plang3dir.stan", data = standata)
+
+saveRDS(fit, ".../data/fit_word_prediction_ppc_maxi.rds")
+
+```
+
+
+# compare with original output -> same
+```{r}
+print(fit)
+traceplot(fit)
+plot(fit)
+```
+
+#extract fitted posterior post_py values
+```{r}
+
+fit <- readRDS(".../data/fit_word_prediction_ppc_maxi.rds")
+
+post <- rstan::extract(fit)
+
+post_py_draws <- post$post_py
+
+dim(post_py_draws)
+length(standata$correct)
+
+if (nrow(post_py_draws) == length(standata$correct)) {
+  post_py_mean <- rowMeans(post_py_draws)
+} else {
+  post_py_mean <- colMeans(post_py_draws)
+}
+
+length(post_py_mean)
+
+fit_df <- tibble(
+  correct = standata$correct,
+  post_py_mean = post_py_mean,
+  entropy = standata$entropy,
+  cloze_py = standata$cloze_py,
+  cloze_pu = standata$cloze_pu,
+  clarity = standata$clarity,
+  spq = standata$spq
+)
+```
+# plots for observed vs model-implied fit
+```{r}
+#overall
+p_overall <- ggplot(fit_df, aes(x = post_py_mean, y = correct)) +
+  geom_point(alpha = 0.3) +
+  geom_smooth(method = "loess", se = TRUE) +
+  theme_classic() +
+  labs(
+    x = "Model-implied posterior prediction probability",
+    y = "Observed correctness / updated probability",
+    title = "Observed data vs model-implied fit"
+  )
+p_overall
+ggsave(".../data/model_implied_fit_overall_maxi.svg", p_overall, width = 7, height = 5)
+
+#correlate predicted and aboserved data
+cor(fit_df$post_py_mean, fit_df$correct)
+
+#investigate whetehr fitted model produces updated probabilities that align with observed responses -> look at difference between null and residual deviance -> compute pseudo R2: 1-residual/null deviance
+summary(glm(correct ~ post_py_mean,
+    family = binomial,
+    data = fit_df))
+```
+
+```{r}
+#entropyy bins
+fit_df <- fit_df %>%
+  mutate(entropy_bin = ntile(entropy, 4))
+
+#cloze-probability bins
+fit_df$entropy_bin <- dplyr::ntile(fit_df$entropy, 4)
+
+#observed and fitted means per bin
+entropy_summary <- fit_df %>%
+  group_by(entropy_bin) %>%
+  summarise(
+    observed = mean(correct, na.rm = TRUE),
+    fitted = mean(post_py_mean, na.rm = TRUE),
+    n_trials = n(),
+    .groups = "drop"
+  )
+
+p_entropy <- ggplot(data = entropy_summary, aes(x = entropy_bin)) +
+  geom_line(aes(y = observed), linewidth = 0.8) +
+  geom_line(aes(y = fitted), linetype = "dashed",linewidth = 0.8) +
+  geom_point(aes(y = observed), size = 3) +
+  geom_point(aes(y = fitted), shape = 1, size = 3) +
+  theme_classic() +
+  labs(x = "Entropy bin", y = "Mean probabilities",
+    title = "Observed vs model-implied fit by entropy",
+    subtitle = "Solid = observed; Dashed/empty = model-implied"
+  )
+
+p_entropy
+ggsave(".../data/model_implied_fit_entropy_maxi.svg", p_entropy, width = 7, height = 5)
+
+
+```
+
+```{r}
+#cloze_py bins
+fit_df <- fit_df %>%
+  mutate(cloze_py_bin = ntile(cloze_py, 4))
+
+#cloze-probability bins
+fit_df$cloze_py_bin <- dplyr::ntile(fit_df$cloze_py, 4)
+
+#observed and fitted means per bin
+cloze_summary <- fit_df %>%
+  group_by(cloze_py_bin) %>%
+  summarise(
+    observed = mean(correct, na.rm = TRUE),
+    fitted = mean(post_py_mean, na.rm = TRUE),
+    n_trials = n(),
+    .groups = "drop"
+  )
+
+p_cloze <- ggplot(data = cloze_summary, aes(x = cloze_py_bin)) +
+  geom_line(aes(y = observed), linewidth = 0.8) +
+  geom_line(aes(y = fitted), linetype = "dashed",linewidth = 0.8) +
+  geom_point(aes(y = observed), size = 3) +
+  geom_point(aes(y = fitted), shape = 1, size = 3) +
+  theme_classic() +
+  labs(x = "Cloze probability bin", y = "Mean probabilities",
+    title = "Observed vs model-implied fit by cloze probability",
+    subtitle = "Solid = observed; Dashed/empty = model-implied"
+  )
+
+p_cloze
+ggsave(".../data/model_implied_fit_cloze_py_maxi.svg", p_cloze, width = 7, height = 5)
+```
+
+```{r}
+# SPQ bins
+fit_df <- fit_df %>%
+  mutate(spq_bin = ntile(spq, 4))
+
+#spq bins
+fit_df$spq_bin <- dplyr::ntile(fit_df$spq, 4)
+
+#observed and fitted means per bin
+spq_summary <- fit_df %>%
+  group_by(spq_bin) %>%
+  summarise(
+    observed = mean(correct, na.rm = TRUE),
+    fitted = mean(post_py_mean, na.rm = TRUE),
+    n_trials = n(),
+    .groups = "drop"
+  )
+
+p_spq <- ggplot(data = spq_summary, aes(x = spq_bin)) +
+  geom_line(aes(y = observed), linewidth = 0.8) +
+  geom_line(aes(y = fitted), linetype = "dashed",linewidth = 0.8) +
+  geom_point(aes(y = observed), size = 3) +
+  geom_point(aes(y = fitted), shape = 1, size = 3) +
+  theme_classic() +
+  labs(x = "SPQ probability bin", y = "Mean probabilities",
+    title = "Observed vs model-implied fit by spq",
+    subtitle = "Solid = observed; Dashed/empty = model-implied"
+  )
+p_spq
+ggsave(".../data/model_implied_fit_spq_maxi.svg", p_spq, width = 7, height = 5)
+```
+
+```{r}
+# LOO / WAIC from original model likelihood
+log_lik_maxi <- post$log_lik
+dim(log_lik_maxi) # posterior draws x trials
+apply(log_lik_maxi, 2, sd) |> summary() #shows very little uncertainty -> post_py described by predictor 
+
+total_log_lik_maxi <- rowSums(log_lik_maxi)
+
+#to determine consistency -> large mean, small SD means consistent fit 
+mean(total_log_lik_maxi)
+sd(total_log_lik_maxi)
+
+#to check the posterior distribution - if narrow, then stable fit
+quantile(total_log_lik_maxi, c(.025,.5,.975))
+
+```
+
