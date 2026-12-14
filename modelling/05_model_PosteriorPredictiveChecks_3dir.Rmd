@@ -20,7 +20,7 @@ library(rstan)
 # MINI
 ```{r}
 
-ppdata<- readRDS(".../models/ppdata_mini.rds") #your path to models folder
+ppdata<- readRDS(".../data/ppdata_mini.rds") #your path to data folder
 ```
 
 ```{r}
@@ -80,9 +80,9 @@ saveRDS(standata, file = ".../data/PPC_standata_mini.rds") #your path to data fo
 # fit model with new code, which extracts posterior predictive checks
 ```{r}
 
-fit <- stan(file = ".../data/PPC_plang3dir.stan", data = standata) 
+fit <- stan(file = ".../modelling/src/PPC_plang3dir.stan", data = standata) #your path to src folder
 
-saveRDS(fit, ".../data/fit_word_prediction_ppc_mini.rds")
+saveRDS(fit, ".../data/fit_word_prediction_ppc_mini.rds") #your path to data folder
 
 ```
 
@@ -97,7 +97,7 @@ plot(fit)
 #extract fitted posterior post_py values
 ```{r}
 
-fit <- readRDS(".../data/fit_word_prediction_ppc_mini.rds")
+fit <- readRDS(".../data/fit_word_prediction_ppc_mini.rds") #your path to data folder
 
 post <- rstan::extract(fit)
 
@@ -137,7 +137,7 @@ p_overall <- ggplot(fit_df, aes(x = post_py_mean, y = correct)) +
     title = "Observed data vs model-implied fit"
   )
 p_overall
-ggsave(".../data/model_implied_fit_overall_mini.svg", p_overall, width = 7, height = 5)
+ggsave(".../data/model_implied_fit_overall_mini.svg", p_overall, width = 7, height = 5) #your path to data folder
 
 #correlate predicted and aboserved data
 cor(fit_df$post_py_mean, fit_df$correct)
@@ -178,7 +178,7 @@ p_entropy <- ggplot(data = entropy_summary, aes(x = entropy_bin)) +
   )
 
 p_entropy
-ggsave(".../data/model_implied_fit_entropy_mini.svg", p_entropy, width = 7, height = 5)
+ggsave(".../data/model_implied_fit_entropy_mini.svg", p_entropy, width = 7, height = 5) #your path to data folder
 
 
 ```
@@ -213,7 +213,7 @@ p_cloze <- ggplot(data = cloze_summary, aes(x = cloze_py_bin)) +
   )
 
 p_cloze
-ggsave(".../data/model_implied_fit_cloze_py_mini.svg", p_cloze, width = 7, height = 5)
+ggsave(".../data/model_implied_fit_cloze_py_mini.svg", p_cloze, width = 7, height = 5) #your path to data folder
 ```
 
 ```{r}
@@ -245,7 +245,7 @@ p_spq <- ggplot(data = spq_summary, aes(x = spq_bin)) +
     subtitle = "Solid = observed; Dashed/empty = model-implied"
   )
 p_spq
-ggsave(".../data/model_implied_fit_spq_mini.svg", p_spq, width = 7, height = 5)
+ggsave(".../data/model_implied_fit_spq_mini.svg", p_spq, width = 7, height = 5) #your path to data folder
 ```
 
 ```{r}
@@ -319,7 +319,7 @@ any(is.na(standata$cloze_py))
 ```
 
 ```{r}
-saveRDS(standata, file = ".../data/PPC_standata_midi.rds")
+saveRDS(standata, file = ".../data/PPC_standata_midi.rds") #your path to data folder
 
 
 ```
@@ -328,9 +328,9 @@ saveRDS(standata, file = ".../data/PPC_standata_midi.rds")
 # fit model with new code, which extracts posterior predictive checks
 ```{r}
 
-fit <- stan(file = ".../data/PPC_plang3dir.stan", data = standata)
+fit <- stan(file = ".../modelling/src/PPC_plang3dir.stan", data = standata) #your path to src folder
 
-saveRDS(fit, ".../data/fit_word_prediction_ppc_midi.rds")
+saveRDS(fit, ".../data/fit_word_prediction_ppc_midi.rds") #your path to data folder
 
 ```
 
@@ -345,7 +345,7 @@ plot(fit)
 #extract fitted posterior post_py values
 ```{r}
 
-fit <- readRDS(".../data/fit_word_prediction_ppc_midi.rds")
+fit <- readRDS(".../data/fit_word_prediction_ppc_midi.rds") #your path to data folder
 
 post <- rstan::extract(fit)
 
@@ -385,7 +385,7 @@ p_overall <- ggplot(fit_df, aes(x = post_py_mean, y = correct)) +
     title = "Observed data vs model-implied fit"
   )
 p_overall
-ggsave(".../data/model_implied_fit_overall_midi.svg", p_overall, width = 7, height = 5)
+ggsave(".../data/model_implied_fit_overall_midi.svg", p_overall, width = 7, height = 5) #your path to data folder
 
 #correlate predicted and aboserved data
 cor(fit_df$post_py_mean, fit_df$correct)
@@ -426,7 +426,7 @@ p_entropy <- ggplot(data = entropy_summary, aes(x = entropy_bin)) +
   )
 
 p_entropy
-ggsave(".../data/model_implied_fit_entropy_midi.svg", p_entropy, width = 7, height = 5)
+ggsave(".../data/model_implied_fit_entropy_midi.svg", p_entropy, width = 7, height = 5) #your path to data folder
 
 
 ```
@@ -461,7 +461,7 @@ p_cloze <- ggplot(data = cloze_summary, aes(x = cloze_py_bin)) +
   )
 
 p_cloze
-ggsave(".../data/model_implied_fit_cloze_py_midi.svg", p_cloze, width = 7, height = 5)
+ggsave(".../data/model_implied_fit_cloze_py_midi.svg", p_cloze, width = 7, height = 5) #your path to data folder
 ```
 
 ```{r}
@@ -493,7 +493,7 @@ p_spq <- ggplot(data = spq_summary, aes(x = spq_bin)) +
     subtitle = "Solid = observed; Dashed/empty = model-implied"
   )
 p_spq
-ggsave(".../data/model_implied_fit_spq_midi.svg", p_spq, width = 7, height = 5)
+ggsave(".../data/model_implied_fit_spq_midi.svg", p_spq, width = 7, height = 5) #your path to data folder
 ```
 
 ```{r}
@@ -567,7 +567,7 @@ any(is.na(standata$cloze_py))
 ```
 
 ```{r}
-saveRDS(standata, file = ".../data/PPC_standata_maxi.rds")
+saveRDS(standata, file = ".../data/PPC_standata_maxi.rds") #your path to data folder
 
 
 ```
@@ -576,9 +576,9 @@ saveRDS(standata, file = ".../data/PPC_standata_maxi.rds")
 # fit model with new code, which extracts posterior predictive checks
 ```{r}
 
-fit <- stan(file = ".../data/PPC_plang3dir.stan", data = standata)
+fit <- stan(file = ".../modelling/src/PPC_plang3dir.stan", data = standata) #your path to src folder
 
-saveRDS(fit, ".../data/fit_word_prediction_ppc_maxi.rds")
+saveRDS(fit, ".../data/fit_word_prediction_ppc_maxi.rds") #your path to data folder
 
 ```
 
@@ -593,7 +593,7 @@ plot(fit)
 #extract fitted posterior post_py values
 ```{r}
 
-fit <- readRDS(".../data/fit_word_prediction_ppc_maxi.rds")
+fit <- readRDS(".../data/fit_word_prediction_ppc_maxi.rds") #your path to data folder
 
 post <- rstan::extract(fit)
 
@@ -633,7 +633,7 @@ p_overall <- ggplot(fit_df, aes(x = post_py_mean, y = correct)) +
     title = "Observed data vs model-implied fit"
   )
 p_overall
-ggsave(".../data/model_implied_fit_overall_maxi.svg", p_overall, width = 7, height = 5)
+ggsave(".../data/model_implied_fit_overall_maxi.svg", p_overall, width = 7, height = 5) #your path to data folder
 
 #correlate predicted and aboserved data
 cor(fit_df$post_py_mean, fit_df$correct)
@@ -674,7 +674,7 @@ p_entropy <- ggplot(data = entropy_summary, aes(x = entropy_bin)) +
   )
 
 p_entropy
-ggsave(".../data/model_implied_fit_entropy_maxi.svg", p_entropy, width = 7, height = 5)
+ggsave(".../data/model_implied_fit_entropy_maxi.svg", p_entropy, width = 7, height = 5) #your path to data folder
 
 
 ```
@@ -709,7 +709,7 @@ p_cloze <- ggplot(data = cloze_summary, aes(x = cloze_py_bin)) +
   )
 
 p_cloze
-ggsave(".../data/model_implied_fit_cloze_py_maxi.svg", p_cloze, width = 7, height = 5)
+ggsave(".../data/model_implied_fit_cloze_py_maxi.svg", p_cloze, width = 7, height = 5) #your path to data folder
 ```
 
 ```{r}
@@ -741,7 +741,7 @@ p_spq <- ggplot(data = spq_summary, aes(x = spq_bin)) +
     subtitle = "Solid = observed; Dashed/empty = model-implied"
   )
 p_spq
-ggsave(".../data/model_implied_fit_spq_maxi.svg", p_spq, width = 7, height = 5)
+ggsave(".../data/model_implied_fit_spq_maxi.svg", p_spq, width = 7, height = 5) #your path to data folder
 ```
 
 ```{r}
