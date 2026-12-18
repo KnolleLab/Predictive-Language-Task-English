@@ -1,0 +1,481 @@
+---
+title: "ParameterRecovery_3dir"
+author: "Franziska Knolle"
+date: "2026-06-01"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+```{r}
+library(rstan)
+library(tidyverse)
+
+```
+# MINI
+```{r}
+
+stan_file <- ".../src/PPC_plang3dir.stan" #your path to src folder
+
+original_dat <- readRDS(".../data/ppdata_mini.rds") #your path to data folder
+
+#names(original_dat)
+
+```
+
+```{r}
+
+#compile model once
+stan_mod <- rstan::stan_model(file = stan_file)
+
+#model parameter dimensions
+K <- 5 # participant-level predictors
+L <- 2 #trial-level predictors
+I <- length(original_dat$correct)
+
+#convert predictors once, not within each simulation
+channels <- as.numeric(original_dat$channels)
+entropy <- as.numeric(original_dat$entropy)
+cloze_pu <- as.numeric(original_dat$cloze_pu)
+clarity <- as.numeric(original_dat$clarity)
+cloze_py <- as.numeric(original_dat$cloze_py)
+spq <- as.numeric(original_dat$spq)
+pt <- as.integer(as.factor(original_dat$pt))
+
+#maybe increase number of simulations to 50 or 100 or so
+n_sims <- 50 # one simulation takes about 5min
+
+recovery_list <- vector("list", n_sims) # creates an empty list to store results from each simulation
+
+for (sim_id in seq_len(n_sims)) {
+  
+  print(paste("Running recovery simulation", sim_id, "of", n_sims)) # shows you where you are while model is running, as it runs for a long time 
+  
+  set.seed(1000 + sim_id) # makes the simulated data reproducible, but different for each simulation
+  
+  gamma_true <- matrix(
+    rnorm(L * K, mean = 0, sd = 0.15), # generates the true parameter values used to simulate the data
+    nrow = L, 
+    ncol = K  
+  )
+  
+  beta <- matrix(NA, nrow = K, ncol = I) # for trial-wise beta values
+  
+  for (k in seq_len(K)) {
+    beta[k, ] <- gamma_true[1, k] + gamma_true[2, k] * spq # calculates the beta for each trial as intercept + SPQ effect
+  }
+  
+  lognu <- beta[1, ] + beta[2, ] * channels + beta[3, ] * entropy + beta[4, ] * cloze_pu + beta[5, ] * clarity 
+  
+  alpha <- 1 / (1 + exp(lognu)) # converts lognu into the updating weight, needed to generate predicted values
+  
+  p_correct <- cloze_py + alpha * (1 - cloze_py) # creates model-implied probability of a correct response
+  p_correct <- pmin(pmax(p_correct, 1e-9), 1 - 1e-9) # keeps probabilities away from exactly 0 or 1
+  
+  correct_sim <- rbinom(I, size = 1, prob = p_correct) # simulates binary correct/incorrect responses
+  
+  #clean Stan data list for this simulated dataset
+  sim_dat <- list( 
+    I = I, 
+    K = K,
+    L = L,
+    channels = channels, 
+    entropy = entropy,
+    cloze_pu = cloze_pu, 
+    clarity = clarity, 
+    pt = pt, 
+    cloze_py = cloze_py, 
+    correct = as.numeric(correct_sim), # simulated outcome used in the recovery model
+    spq = spq 
+  )
+  
+  fit_sim <- rstan::sampling( # fits the Stan model to the simulated dataset
+    object = stan_mod, # uses the already compiled Stan model
+    data = sim_dat, # uses simulated data
+    chains = 2, #except for chains and adapt delta, everything is default
+    iter = 2000, 
+    warmup = 1000, 
+    seed = 2000 + sim_id, # makes fitting reproducible for each simulation
+    refresh = 100, 
+    control = list(adapt_delta = 0.90) 
+  )
+  
+  summ <- summary(fit_sim, pars = "gamma")$summary # extracts posterior summaries only for gamma parameters
+  summ <- as.data.frame(summ) 
+  summ$parameter <- rownames(summ)
+  
+  sim_results <- data.frame() 
+  
+  row_counter <- 1 # keeps track of which row to fill in sim_results
+  
+  for (l in seq_len(L)) { # loops over participant-level effects
+    for (k in seq_len(K)) { # loops over trial-level predictors
+      
+      par_name <- paste0("gamma[", l, ",", k, "]") # creates the parameter name used by rstan
+      
+      par_row <- summ[summ$parameter == par_name, ] # extracts the posterior summary for this parameter
+      
+      sim_results[row_counter, "sim_id"] <- sim_id # stores simulation number
+      sim_results[row_counter, "l"] <- l # participant-level predictor index
+      sim_results[row_counter, "k"] <- k # trial-level predictor index
+      sim_results[row_counter, "parameter"] <- par_name # stores parameter name
+      sim_results[row_counter, "true"] <- gamma_true[l, k] # stores true value used to simulate the data
+      sim_results[row_counter, "recovered"] <- par_row$mean # stores posterior mean estimate
+      sim_results[row_counter, "q025"] <- par_row$`2.5%` # lower bound of 95% credible interval
+      sim_results[row_counter, "q975"] <- par_row$`97.5%` #upper bound of 95% credible interval
+      sim_results[row_counter, "covered"] <- gamma_true[l, k] >= par_row$`2.5%` && # checks whether true value is inside credible interval
+        gamma_true[l, k] <= par_row$`97.5%`
+      sim_results[row_counter, "bias"] <- par_row$mean - gamma_true[l, k] # calculates recovery bias
+      
+      row_counter <- row_counter + 1 # moves to the next row
+    }
+  }
+  
+  recovery_list[[sim_id]] <- sim_results # stores results from this simulation in the full recovery list
+}
+
+```
+#extract results
+```{r}
+recovery_results <- do.call(rbind, recovery_list)
+
+write.csv(recovery_results, ".../data/parameter_recovery_results_mini.csv", row.names = FALSE) #your path to data folder
+
+recovery_summary <- data.frame(
+  correlation = cor(recovery_results$true, recovery_results$recovered),
+  mean_bias = mean(recovery_results$bias),
+  rmse = sqrt(mean((recovery_results$recovered - recovery_results$true)^2)),
+  coverage_95 = mean(recovery_results$covered))
+
+print(recovery_summary)
+
+write.csv(recovery_summary, ".../data/parameter_recovery_summary_mini.csv", row.names = FALSE) #your path to data folder
+
+p <- ggplot(recovery_results, aes(x = true, y = recovered)) +
+  geom_point(alpha = 0.6) +
+  geom_abline(intercept = 0, slope = 1) +
+  facet_wrap(~ parameter, scales = "free") +
+  theme_classic() +
+  labs(
+    x = "True parameter value",
+    y = "Recovered posterior mean",
+    title = "Parameter recovery"
+  )
+
+p
+
+ggsave(".../data/parameter_recovery_plot_mini.svg", p, width = 10, height = 8) #your path to data folder
+```
+# MIDI
+```{r}
+
+stan_file <- ".../src/PPC_plang3dir.stan" #your path to src folder
+
+original_dat <- readRDS(".../data/ppdata_midi.rds") #your path to data folder
+
+#names(original_dat)
+
+```
+
+```{r}
+
+#compile model once
+stan_mod <- rstan::stan_model(file = stan_file)
+
+#model parameter dimensions
+K <- 5 # participant-level predictors
+L <- 2 #trial-level predictors
+I <- length(original_dat$correct)
+
+#convert predictors once, not within each simulation
+channels <- as.numeric(original_dat$channels)
+entropy <- as.numeric(original_dat$entropy)
+cloze_pu <- as.numeric(original_dat$cloze_pu)
+clarity <- as.numeric(original_dat$clarity)
+cloze_py <- as.numeric(original_dat$cloze_py)
+spq <- as.numeric(original_dat$spq)
+pt <- as.integer(as.factor(original_dat$pt))
+
+#maybe increase number of simulations to 50 or 100 or so
+n_sims <- 50 # one simulation takes about 5min
+
+recovery_list <- vector("list", n_sims) # creates an empty list to store results from each simulation
+
+for (sim_id in seq_len(n_sims)) {
+  
+  print(paste("Running recovery simulation", sim_id, "of", n_sims)) # shows you where you are while model is running, as it runs for a long time 
+  
+  set.seed(1000 + sim_id) # makes the simulated data reproducible, but different for each simulation
+  
+  gamma_true <- matrix(
+    rnorm(L * K, mean = 0, sd = 0.15), # generates the true parameter values used to simulate the data
+    nrow = L, 
+    ncol = K  
+  )
+  
+  beta <- matrix(NA, nrow = K, ncol = I) # for trial-wise beta values
+  
+  for (k in seq_len(K)) {
+    beta[k, ] <- gamma_true[1, k] + gamma_true[2, k] * spq # calculates the beta for each trial as intercept + SPQ effect
+  }
+  
+  lognu <- beta[1, ] + beta[2, ] * channels + beta[3, ] * entropy + beta[4, ] * cloze_pu + beta[5, ] * clarity 
+  
+  alpha <- 1 / (1 + exp(lognu)) # converts lognu into the updating weight, needed to generate predicted values
+  
+  p_correct <- cloze_py + alpha * (1 - cloze_py) # creates model-implied probability of a correct response
+  p_correct <- pmin(pmax(p_correct, 1e-9), 1 - 1e-9) # keeps probabilities away from exactly 0 or 1
+  
+  correct_sim <- rbinom(I, size = 1, prob = p_correct) # simulates binary correct/incorrect responses
+  
+  #clean Stan data list for this simulated dataset
+  sim_dat <- list( 
+    I = I, 
+    K = K,
+    L = L,
+    channels = channels, 
+    entropy = entropy,
+    cloze_pu = cloze_pu, 
+    clarity = clarity, 
+    pt = pt, 
+    cloze_py = cloze_py, 
+    correct = as.numeric(correct_sim), # simulated outcome used in the recovery model
+    spq = spq 
+  )
+  
+  fit_sim <- rstan::sampling( # fits the Stan model to the simulated dataset
+    object = stan_mod, # uses the already compiled Stan model
+    data = sim_dat, # uses simulated data
+    chains = 2, #except for chains and adapt delta, everything is default
+    iter = 2000, 
+    warmup = 1000, 
+    seed = 2000 + sim_id, # makes fitting reproducible for each simulation
+    refresh = 100, 
+    control = list(adapt_delta = 0.90) 
+  )
+  
+  summ <- summary(fit_sim, pars = "gamma")$summary # extracts posterior summaries only for gamma parameters
+  summ <- as.data.frame(summ) 
+  summ$parameter <- rownames(summ)
+  
+  sim_results <- data.frame() 
+  
+  row_counter <- 1 # keeps track of which row to fill in sim_results
+  
+  for (l in seq_len(L)) { # loops over participant-level effects
+    for (k in seq_len(K)) { # loops over trial-level predictors
+      
+      par_name <- paste0("gamma[", l, ",", k, "]") # creates the parameter name used by rstan
+      
+      par_row <- summ[summ$parameter == par_name, ] # extracts the posterior summary for this parameter
+      
+      sim_results[row_counter, "sim_id"] <- sim_id # stores simulation number
+      sim_results[row_counter, "l"] <- l # participant-level predictor index
+      sim_results[row_counter, "k"] <- k # trial-level predictor index
+      sim_results[row_counter, "parameter"] <- par_name # stores parameter name
+      sim_results[row_counter, "true"] <- gamma_true[l, k] # stores true value used to simulate the data
+      sim_results[row_counter, "recovered"] <- par_row$mean # stores posterior mean estimate
+      sim_results[row_counter, "q025"] <- par_row$`2.5%` # lower bound of 95% credible interval
+      sim_results[row_counter, "q975"] <- par_row$`97.5%` #upper bound of 95% credible interval
+      sim_results[row_counter, "covered"] <- gamma_true[l, k] >= par_row$`2.5%` && # checks whether true value is inside credible interval
+        gamma_true[l, k] <= par_row$`97.5%`
+      sim_results[row_counter, "bias"] <- par_row$mean - gamma_true[l, k] # calculates recovery bias
+      
+      row_counter <- row_counter + 1 # moves to the next row
+    }
+  }
+  
+  recovery_list[[sim_id]] <- sim_results # stores results from this simulation in the full recovery list
+}
+
+```
+#extract results
+```{r}
+recovery_results <- do.call(rbind, recovery_list)
+
+write.csv(recovery_results, ".../data/parameter_recovery_results_midi.csv", row.names = FALSE) #your path to data folder
+
+recovery_summary <- data.frame(
+  correlation = cor(recovery_results$true, recovery_results$recovered),
+  mean_bias = mean(recovery_results$bias),
+  rmse = sqrt(mean((recovery_results$recovered - recovery_results$true)^2)),
+  coverage_95 = mean(recovery_results$covered))
+
+print(recovery_summary)
+
+write.csv(recovery_summary, ".../data/parameter_recovery_summary_midi.csv", row.names = FALSE) #your path to data folder
+
+p <- ggplot(recovery_results, aes(x = true, y = recovered)) +
+  geom_point(alpha = 0.6) +
+  geom_abline(intercept = 0, slope = 1) +
+  facet_wrap(~ parameter, scales = "free") +
+  theme_classic() +
+  labs(
+    x = "True parameter value",
+    y = "Recovered posterior mean",
+    title = "Parameter recovery"
+  )
+
+p
+
+ggsave(".../data/parameter_recovery_plot_midi.svg", p, width = 10, height = 8) #your path to data folder
+```
+
+
+# MINI
+```{r}
+
+stan_file <- ".../src/PPC_plang3dir.stan" #your path to src folder
+
+original_dat <- readRDS(".../data/ppdata_maxi.rds") #your path to data folder
+
+#names(original_dat)
+
+```
+
+```{r}
+
+#compile model once
+stan_mod <- rstan::stan_model(file = stan_file)
+
+#model parameter dimensions
+K <- 5 # participant-level predictors
+L <- 2 #trial-level predictors
+I <- length(original_dat$correct)
+
+#convert predictors once, not within each simulation
+channels <- as.numeric(original_dat$channels)
+entropy <- as.numeric(original_dat$entropy)
+cloze_pu <- as.numeric(original_dat$cloze_pu)
+clarity <- as.numeric(original_dat$clarity)
+cloze_py <- as.numeric(original_dat$cloze_py)
+spq <- as.numeric(original_dat$spq)
+pt <- as.integer(as.factor(original_dat$pt))
+
+#maybe increase number of simulations to 50 or 100 or so
+n_sims <- 50 # one simulation takes about 5min
+
+recovery_list <- vector("list", n_sims) # creates an empty list to store results from each simulation
+
+for (sim_id in seq_len(n_sims)) {
+  
+  print(paste("Running recovery simulation", sim_id, "of", n_sims)) # shows you where you are while model is running, as it runs for a long time 
+  
+  set.seed(1000 + sim_id) # makes the simulated data reproducible, but different for each simulation
+  
+  gamma_true <- matrix(
+    rnorm(L * K, mean = 0, sd = 0.15), # generates the true parameter values used to simulate the data
+    nrow = L, 
+    ncol = K  
+  )
+  
+  beta <- matrix(NA, nrow = K, ncol = I) # for trial-wise beta values
+  
+  for (k in seq_len(K)) {
+    beta[k, ] <- gamma_true[1, k] + gamma_true[2, k] * spq # calculates the beta for each trial as intercept + SPQ effect
+  }
+  
+  lognu <- beta[1, ] + beta[2, ] * channels + beta[3, ] * entropy + beta[4, ] * cloze_pu + beta[5, ] * clarity 
+  
+  alpha <- 1 / (1 + exp(lognu)) # converts lognu into the updating weight, needed to generate predicted values
+  
+  p_correct <- cloze_py + alpha * (1 - cloze_py) # creates model-implied probability of a correct response
+  p_correct <- pmin(pmax(p_correct, 1e-9), 1 - 1e-9) # keeps probabilities away from exactly 0 or 1
+  
+  correct_sim <- rbinom(I, size = 1, prob = p_correct) # simulates binary correct/incorrect responses
+  
+  #clean Stan data list for this simulated dataset
+  sim_dat <- list( 
+    I = I, 
+    K = K,
+    L = L,
+    channels = channels, 
+    entropy = entropy,
+    cloze_pu = cloze_pu, 
+    clarity = clarity, 
+    pt = pt, 
+    cloze_py = cloze_py, 
+    correct = as.numeric(correct_sim), # simulated outcome used in the recovery model
+    spq = spq 
+  )
+  
+  fit_sim <- rstan::sampling( # fits the Stan model to the simulated dataset
+    object = stan_mod, # uses the already compiled Stan model
+    data = sim_dat, # uses simulated data
+    chains = 2, #except for chains and adapt delta, everything is default
+    iter = 2000, 
+    warmup = 1000, 
+    seed = 2000 + sim_id, # makes fitting reproducible for each simulation
+    refresh = 100, 
+    control = list(adapt_delta = 0.90) 
+  )
+  
+  summ <- summary(fit_sim, pars = "gamma")$summary # extracts posterior summaries only for gamma parameters
+  summ <- as.data.frame(summ) 
+  summ$parameter <- rownames(summ)
+  
+  sim_results <- data.frame() 
+  
+  row_counter <- 1 # keeps track of which row to fill in sim_results
+  
+  for (l in seq_len(L)) { # loops over participant-level effects
+    for (k in seq_len(K)) { # loops over trial-level predictors
+      
+      par_name <- paste0("gamma[", l, ",", k, "]") # creates the parameter name used by rstan
+      
+      par_row <- summ[summ$parameter == par_name, ] # extracts the posterior summary for this parameter
+      
+      sim_results[row_counter, "sim_id"] <- sim_id # stores simulation number
+      sim_results[row_counter, "l"] <- l # participant-level predictor index
+      sim_results[row_counter, "k"] <- k # trial-level predictor index
+      sim_results[row_counter, "parameter"] <- par_name # stores parameter name
+      sim_results[row_counter, "true"] <- gamma_true[l, k] # stores true value used to simulate the data
+      sim_results[row_counter, "recovered"] <- par_row$mean # stores posterior mean estimate
+      sim_results[row_counter, "q025"] <- par_row$`2.5%` # lower bound of 95% credible interval
+      sim_results[row_counter, "q975"] <- par_row$`97.5%` #upper bound of 95% credible interval
+      sim_results[row_counter, "covered"] <- gamma_true[l, k] >= par_row$`2.5%` && # checks whether true value is inside credible interval
+        gamma_true[l, k] <= par_row$`97.5%`
+      sim_results[row_counter, "bias"] <- par_row$mean - gamma_true[l, k] # calculates recovery bias
+      
+      row_counter <- row_counter + 1 # moves to the next row
+    }
+  }
+  
+  recovery_list[[sim_id]] <- sim_results # stores results from this simulation in the full recovery list
+}
+
+```
+#extract results
+```{r}
+recovery_results <- do.call(rbind, recovery_list)
+
+write.csv(recovery_results, ".../data/parameter_recovery_results_maxi.csv", row.names = FALSE) #your path to data folder
+
+recovery_summary <- data.frame(
+  correlation = cor(recovery_results$true, recovery_results$recovered),
+  mean_bias = mean(recovery_results$bias),
+  rmse = sqrt(mean((recovery_results$recovered - recovery_results$true)^2)),
+  coverage_95 = mean(recovery_results$covered))
+
+print(recovery_summary)
+
+write.csv(recovery_summary, ".../data/parameter_recovery_summary_maxi.csv", row.names = FALSE) #your path to data folder
+
+p <- ggplot(recovery_results, aes(x = true, y = recovered)) +
+  geom_point(alpha = 0.6) +
+  geom_abline(intercept = 0, slope = 1) +
+  facet_wrap(~ parameter, scales = "free") +
+  theme_classic() +
+  labs(
+    x = "True parameter value",
+    y = "Recovered posterior mean",
+    title = "Parameter recovery"
+  )
+
+p
+
+ggsave(".../data/parameter_recovery_plot_maxi.svg", p, width = 10, height = 8) #your path to data folder
+```
+

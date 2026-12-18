@@ -21,7 +21,7 @@ library(rstan)
 ```{r}
 
 ppdata<- readRDS(".../data/ppdata_mini.rds") #your path to data folder
-```
+``` 
 
 ```{r}
 (I <- ppdata %>% nrow())
